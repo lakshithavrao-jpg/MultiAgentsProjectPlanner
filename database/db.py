@@ -1,110 +1,219 @@
 import sqlite3
 import json
+from datetime import datetime
 
 from config import DATABASE_PATH
 
 
+# ============================================================
+# DATABASE CONNECTION
+# ============================================================
+
 def get_connection():
+    DATABASE_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
-    return sqlite3.connect(DATABASE_PATH)
+    connection = sqlite3.connect(
+        DATABASE_PATH,
+        timeout=30
+    )
+
+    connection.row_factory = sqlite3.Row
+
+    return connection
 
 
-def initialize_database():
+# ============================================================
+# INITIALIZE DATABASE
+# ============================================================
 
+def init_db():
     connection = get_connection()
 
-    cursor = connection.cursor()
+    try:
+        cursor = connection.cursor()
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS projects (
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS nexus_projects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                domain TEXT,
+                complexity TEXT,
+                project_data TEXT,
+                results TEXT,
+                created_at TEXT
+            )
+        """)
 
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection.commit()
 
-            project_name TEXT NOT NULL,
+    finally:
+        connection.close()
 
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
-            project_data TEXT,
-
-            results TEXT
-
-        )
-    """)
-
-    connection.commit()
-    connection.close()
-
+# ============================================================
+# SAVE PROJECT
+# ============================================================
 
 def save_project(project, results):
-
     connection = get_connection()
 
-    cursor = connection.cursor()
+    try:
+        cursor = connection.cursor()
 
-    cursor.execute("""
-        INSERT INTO projects (
-            project_name,
-            project_data,
-            results
+        project_name = (
+            project.get("name")
+            or project.get("project_name")
+            or "Untitled Project"
         )
-        VALUES (?, ?, ?)
-    """, (
-        project["name"],
-        json.dumps(project),
-        json.dumps(results)
-    ))
 
-    project_id = cursor.lastrowid
+        cursor.execute("""
+            INSERT INTO nexus_projects (
+                name,
+                domain,
+                complexity,
+                project_data,
+                results,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            project_name,
+            project.get("domain", ""),
+            project.get("complexity", ""),
+            json.dumps(project, ensure_ascii=False),
+            json.dumps(results, ensure_ascii=False),
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ))
 
-    connection.commit()
-    connection.close()
+        project_id = cursor.lastrowid
 
-    return project_id
+        connection.commit()
 
+        return project_id
+
+    finally:
+        connection.close()
+
+
+# ============================================================
+# GET ALL PROJECTS
+# ============================================================
 
 def get_all_projects():
-
     connection = get_connection()
 
-    cursor = connection.cursor()
+    try:
+        cursor = connection.cursor()
 
-    cursor.execute("""
-        SELECT id, project_name, created_at
-        FROM projects
-        ORDER BY id DESC
-    """)
+        cursor.execute("""
+            SELECT *
+            FROM nexus_projects
+            ORDER BY id DESC
+        """)
 
-    projects = cursor.fetchall()
+        rows = cursor.fetchall()
 
-    connection.close()
+        projects = []
 
-    return projects
+        for row in rows:
+            project = dict(row)
+
+            try:
+                project["project"] = json.loads(
+                    project["project_data"] or "{}"
+                )
+            except (TypeError, json.JSONDecodeError):
+                project["project"] = {}
+
+            try:
+                project["results"] = json.loads(
+                    project["results"] or "{}"
+                )
+            except (TypeError, json.JSONDecodeError):
+                project["results"] = {}
+
+            projects.append(project)
+
+        return projects
+
+    finally:
+        connection.close()
 
 
-def get_project(project_id):
+# ============================================================
+# GET PROJECT BY ID
+# ============================================================
 
+def get_project_by_id(project_id):
     connection = get_connection()
 
-    cursor = connection.cursor()
+    try:
+        cursor = connection.cursor()
 
-    cursor.execute("""
-        SELECT *
-        FROM projects
-        WHERE id = ?
-    """, (project_id,))
+        cursor.execute("""
+            SELECT *
+            FROM nexus_projects
+            WHERE id = ?
+        """, (project_id,))
 
-    project = cursor.fetchone()
+        row = cursor.fetchone()
 
-    connection.close()
+        if row is None:
+            return None
 
-    if project:
+        project = dict(row)
 
-        return {
-            "id": project[0],
-            "name": project[1],
-            "created_at": project[2],
-            "project_data": json.loads(project[3]),
-            "results": json.loads(project[4])
-        }
+        try:
+            project["project"] = json.loads(
+                project["project_data"] or "{}"
+            )
+        except (TypeError, json.JSONDecodeError):
+            project["project"] = {}
 
-    return None
+        try:
+            project["results"] = json.loads(
+                project["results"] or "{}"
+            )
+        except (TypeError, json.JSONDecodeError):
+            project["results"] = {}
+
+        return project
+
+    finally:
+        connection.close()
+
+
+# ============================================================
+# DELETE PROJECT
+# ============================================================
+
+def delete_project(project_id):
+    connection = get_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        cursor.execute("""
+            DELETE FROM nexus_projects
+            WHERE id = ?
+        """, (project_id,))
+
+        connection.commit()
+
+        return cursor.rowcount > 0
+
+    finally:
+        connection.close()
+
+
+# ============================================================
+# COMPATIBILITY ALIASES
+# ============================================================
+
+# These aliases allow older app.py versions to work too.
+
+initialize_database = init_db
+get_project = get_project_by_id

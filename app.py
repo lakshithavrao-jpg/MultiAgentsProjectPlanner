@@ -2,6 +2,7 @@ import streamlit as st
 import json
 import html
 import re
+import textwrap
 from datetime import datetime
 from pathlib import Path
 from io import BytesIO
@@ -9,11 +10,28 @@ from io import BytesIO
 from config import GROQ_API_KEY, GROQ_MODEL, AGENTS_ASSETS_DIR
 from workflow import generate_project
 from database.db import (
-    initialize_database,
+    init_db,
     save_project,
     get_all_projects,
-    get_project
+    get_project_by_id
 )
+
+# ============================================================
+# STREAMLIT MARKDOWN HTML FIX
+# ============================================================
+
+# Streamlit interprets HTML strings with leading indentation as
+# Markdown code blocks. Normalize EVERY st.markdown call centrally,
+# so no dashboard/card/banner section can accidentally show raw HTML.
+_original_st_markdown = st.markdown
+
+def _dedented_markdown(body, *args, **kwargs):
+    if isinstance(body, str):
+        body = textwrap.dedent(body).strip("\n")
+    return _original_st_markdown(body, *args, **kwargs)
+
+st.markdown = _dedented_markdown
+
 
 # ============================================================
 # PAGE CONFIGURATION
@@ -94,7 +112,7 @@ def apply_pending_navigation():
 # ============================================================
 
 try:
-    initialize_database()
+    init_db()
 except Exception as error:
     st.error(f"Database initialization failed: {error}")
 
@@ -327,6 +345,46 @@ def load_css():
             border-color: #293650;
         }
 
+        /* Dashboard layout and visual polish */
+        .block-container {
+            max-width: 1500px;
+            padding-top: 2rem;
+            padding-bottom: 2.5rem;
+        }
+
+        section[data-testid="stSidebar"] {
+            min-width: 260px;
+            max-width: 260px;
+        }
+
+        section[data-testid="stSidebar"] .block-container {
+            padding-top: 1.5rem;
+        }
+
+        .metric-card, .agent-card, .glass-card {
+            box-sizing: border-box;
+            transition: transform .22s ease, border-color .22s ease,
+                        box-shadow .22s ease;
+        }
+
+        .metric-card:hover, .agent-card:hover, .glass-card:hover {
+            transform: translateY(-3px);
+            border-color: #8B5CF6;
+            box-shadow: 0 10px 28px rgba(99, 102, 241, .14);
+        }
+
+        .welcome-card {
+            box-shadow: 0 12px 32px rgba(67, 56, 202, .18);
+        }
+
+        .metric-card {
+            min-height: 145px;
+        }
+
+        .agent-card {
+            min-height: 190px;
+        }
+
         </style>
         """,
         unsafe_allow_html=True
@@ -368,9 +426,10 @@ def get_project_name():
 
     project = st.session_state.get("project") or {}
 
-    return project.get(
-        "project_name",
-        project.get("name", "Untitled Project")
+    return (
+        project.get("project_name")
+        or project.get("name")
+        or "Untitled Project"
     )
 
 
@@ -439,7 +498,10 @@ def show_sidebar():
 
         st.caption("AI AGENT SYSTEM")
 
-        st.markdown("🟢 Groq API")
+        if GROQ_API_KEY:
+            st.markdown("🟢 Groq API configured")
+        else:
+            st.markdown("🔴 Groq API key missing")
 
         st.caption(f"Model: {GROQ_MODEL}")
 
@@ -1224,7 +1286,7 @@ def open_saved_project(project_id):
 
     try:
 
-        record = get_project(project_id)
+        record = get_project_by_id(project_id)
 
         if not record:
             st.error("Project not found.")
